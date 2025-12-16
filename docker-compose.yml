@@ -1,0 +1,110 @@
+services:
+  # PostgreSQL Database
+  postgresql:
+    image: postgres:15
+    container_name: benchmark-postgres
+    environment:
+      POSTGRES_DB: benchmark_db
+      POSTGRES_USER: admin
+      POSTGRES_PASSWORD: admin123
+      POSTGRES_INITDB_ARGS: "-E UTF8 --locale=C"
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./postgresql/init.sql:/docker-entrypoint-initdb.d/init.sql
+      - ./postgresql/postgresql.conf:/etc/postgresql/postgresql.conf
+    command: postgres -c config_file=/etc/postgresql/postgresql.conf
+    networks:
+      - benchmark-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U admin -d benchmark_db"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Presto Coordinator
+  presto-coordinator:
+    image: prestodb/presto:latest
+    container_name: presto-coordinator
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./presto/etc:/opt/presto-server/etc
+    networks:
+      - benchmark-network
+    depends_on:
+      postgresql:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:8080/v1/info || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+
+  # Presto Worker
+  presto-worker:
+    image: prestodb/presto:latest
+    container_name: presto-worker
+    volumes:
+      - ./presto/etc-worker:/opt/presto-server/etc
+    networks:
+      - benchmark-network
+    depends_on:
+      - presto-coordinator
+
+  # Trino Coordinator
+  trino-coordinator:
+    image: trinodb/trino:latest
+    container_name: trino-coordinator
+    ports:
+      - "8081:8080"
+    volumes:
+      - ./trino/etc:/etc/trino
+    networks:
+      - benchmark-network
+    depends_on:
+      postgresql:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:8080/v1/info || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+
+  # Trino Worker
+  trino-worker:
+    image: trinodb/trino:latest
+    container_name: trino-worker
+    volumes:
+      - ./trino/etc-worker:/etc/trino
+    networks:
+      - benchmark-network
+    depends_on:
+      - trino-coordinator
+
+  # Metabase
+  metabase:
+    image: metabase/metabase:latest
+    container_name: metabase
+    ports:
+      - "3000:3000"
+    environment:
+      MB_DB_TYPE: postgres
+      MB_DB_DBNAME: metabase
+      MB_DB_PORT: 5432
+      MB_DB_USER: admin
+      MB_DB_PASS: admin123
+      MB_DB_HOST: postgresql
+    networks:
+      - benchmark-network
+    depends_on:
+      postgresql:
+        condition: service_healthy
+
+volumes:
+  postgres_data:
+
+networks:
+  benchmark-network:
+    driver: bridge
